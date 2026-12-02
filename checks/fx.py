@@ -152,10 +152,24 @@ def evaluate(q: Quote, mid: float) -> Result:
         # all-in cost = 1 - (1 - fee_share) * (1 - markup)  =>  split it exactly
         res.markup_pct = (1 - q.rate_shown / mid) * 100
         res.implied_fee = q.pays - q.gets / q.rate_shown
+        if abs(q.rate_shown * mid - 1) < 0.15:
+            res.notes.append(
+                "This rate looks inverted. Enter how much of the receiving currency you get for 1 unit you send."
+            )
+        elif res.markup_pct < -3:
+            res.notes.append(
+                f"The rate you entered is {-res.markup_pct:.1f}% better than the reference, "
+                "which is very unlikely. Check it for a typo."
+            )
         if res.implied_fee < -0.005 * q.pays:
             res.notes.append("Rate shown and amounts don't add up (implied fee is negative). Re-check the numbers.")
         elif res.implied_fee < 0.005 * q.pays and (res.markup_pct or 0) >= 1:
             res.notes.append("Advertised as low or no fee, but the cost is in the exchange rate.")
+
+    if res.cost_pct > 25:
+        res.notes.append(
+            "A cost this high is almost always a typo, or an amount entered in the wrong currency."
+        )
 
     if res.cost_pct <= SUSPICIOUSLY_GOOD_PCT:
         res.level = "warn"

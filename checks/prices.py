@@ -17,11 +17,13 @@ Caveats worth knowing:
 """
 from __future__ import annotations
 
+import socket
 import statistics
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 import httpx
 
@@ -127,6 +129,13 @@ def analyze(
         elif q.latency_ms > slow_ms:
             q.level = "warn"
 
+    down = [q.exchange for q in quotes if not q.ok]
+    if down:
+        snap.notes.append(
+            f"Unreachable: {', '.join(down)}. If this only happens on this network, "
+            "the network may be blocking them."
+        )
+
     if not live:
         snap.level = "warn"
         snap.message = "No exchange returned usable data. Check your connection, or run the Network tab."
@@ -165,10 +174,22 @@ def analyze(
         snap.notes.append(f"Slow response (>{slow_ms:.0f} ms): {', '.join(slow)}.")
         if snap.level == "ok":
             snap.level = "warn"
-    down = [q.exchange for q in quotes if not q.ok]
-    if down:
-        snap.notes.append(f"Unreachable: {', '.join(down)}.")
     return snap
+
+
+def _diagnose(url: str) -> str:
+    """After a failed connect, say WHY: DNS never answered vs. IP unreachable.
+
+    The two point at different causes (DNS-level blocking vs. a blocked or
+    down server), which a bare "ConnectError" hides.
+    """
+    host = urlparse(url).hostname or ""
+    try:
+        infos = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return "DNS lookup failed (blocked, or no DNS)"
+    ips = sorted({i[4][0] for i in infos})
+    return f"resolved to {', '.join(ips[:2])} but couldn't connect"
 
 
 class Monitor:
@@ -202,6 +223,8 @@ class Monitor:
             q.avg_latency_ms = sum(self.history[name]) / len(self.history[name])
         except httpx.HTTPStatusError as e:
             q.error = f"HTTP {e.response.status_code}"
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            q.error = _diagnose(url_fn(asset))
         except httpx.HTTPError as e:
             q.error = type(e).__name__
         except (KeyError, ValueError, TypeError, StopIteration) as e:

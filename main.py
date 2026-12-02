@@ -16,6 +16,7 @@ ICONS = {"ok": ft.Icons.CHECK_CIRCLE, "warn": ft.Icons.WARNING, "bad": ft.Icons.
 
 def network_tab(page: ft.Page) -> ft.Control:
     verdict = ft.Text("", size=18, weight=ft.FontWeight.BOLD)
+    banner = ft.Text("", size=12, italic=True)
     results_col = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
     progress = ft.ProgressRing(visible=False)
     button = ft.FilledButton("Check this network", icon=ft.Icons.WIFI_FIND)
@@ -25,21 +26,22 @@ def network_tab(page: ft.Page) -> ft.Control:
         progress.visible = True
         results_col.controls.clear()
         verdict.value = "Checking..."
+        banner.value = ""
         page.update()
 
         results = await asyncio.to_thread(network.run_all)
         level, msg = network.overall_verdict(results)
         verdict.value = msg
         verdict.color = COLORS[level]
+        banner.value = " ".join(network.summary_notes(results))
 
         for r in results:
+            lines = ([f"Issuer: {r.issuer}"] if r.tls_ok else []) + r.notes
             results_col.controls.append(
                 ft.ListTile(
                     leading=ft.Icon(ICONS[r.level], color=COLORS[r.level]),
                     title=ft.Text(r.domain),
-                    subtitle=ft.Text(
-                        f"Issuer: {r.issuer}" + ("\n" + "\n".join(r.notes) if r.notes else "")
-                    ),
+                    subtitle=ft.Text("\n".join(lines) or "No issues found", size=12),
                 )
             )
         button.disabled = False
@@ -48,7 +50,7 @@ def network_tab(page: ft.Page) -> ft.Control:
 
     button.on_click = run
     return ft.Column(
-        [ft.Row([button, progress]), verdict, results_col],
+        [ft.Row([button, progress]), verdict, banner, results_col],
         expand=True,
     )
 
@@ -305,7 +307,7 @@ def fx_tab(page: ft.Page) -> ft.Control:
 
     def relabel() -> None:
         pays_f.label = f"You pay ({src.value})"
-        gets_f.label = f"They receive ({dst.value})"
+        gets_f.label = f"They get ({dst.value})"
 
     relabel()
 
@@ -467,7 +469,10 @@ def main(page: ft.Page):
         destinations=[ft.NavigationBarDestination(icon=i, label=l) for l, i, _ in tabs],
         on_change=on_nav,
     )
-    page.add(body)
+    # SafeArea keeps content out from under the Android status bar (the app is
+    # drawn edge to edge). Don't pass bottom=False: in Flet 1.1.4 it turns the
+    # whole body into a gray error box.
+    page.add(ft.SafeArea(body, expand=True))
 
 
 if __name__ == "__main__":
