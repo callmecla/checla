@@ -5,7 +5,8 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   battery_plus
   connectivity_plus
-  screen_brightness_windows
+  pasteboard
+  permission_handler_windows
   screen_retriever_windows
   serious_python_windows
   share_plus
@@ -14,6 +15,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
+  jni
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)

@@ -8,6 +8,10 @@ import 'dart:convert';
 import 'package:flet/flet.dart';
 
 
+import 'package:flet_camera/flet_camera.dart' as flet_camera;
+
+import 'package:flet_permission_handler/flet_permission_handler.dart' as flet_permission_handler;
+
 
 
 
@@ -27,5 +31,9 @@ final bootScreenOptions = (jsonDecode(utf8
     .cast<String, dynamic>();
 
 List<FletExtension> extensions = [
+
+  flet_camera.Extension(),
+
+  flet_permission_handler.Extension(),
 
 ];
