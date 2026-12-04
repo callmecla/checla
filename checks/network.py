@@ -15,8 +15,10 @@ Three different things can go wrong, and they mean different things:
 """
 from __future__ import annotations
 
+import os
 import socket
 import ssl
+import tempfile
 from dataclasses import dataclass, field
 
 import certifi
@@ -82,11 +84,15 @@ def tls_issuer(domain: str, port: int = 443) -> tuple[bool, str, str]:
     """
     ctx = ssl.create_default_context(cafile=certifi.where())
     try:
-        with socket.create_connection((domain, port), timeout=6) as sock:
+        # all_errors=True reports every address that failed (IPv4 and IPv6),
+        # not just the last one tried, which is often a harmless "no IPv6 route".
+        with socket.create_connection((domain, port), timeout=6, all_errors=True) as sock:
             with ctx.wrap_socket(sock, server_hostname=domain) as tls:
                 cert = tls.getpeercert()
         issuer = dict(x[0] for x in cert.get("issuer", ()))
         return True, issuer.get("organizationName") or issuer.get("commonName", "unknown"), ""
+    except ExceptionGroup as eg:  # from all_errors=True: one error per address tried
+        return False, "; ".join(dict.fromkeys(str(x) for x in eg.exceptions)), "connect"
     except ssl.SSLCertVerificationError as e:
         # verify_message is the human reason, e.g. "self-signed certificate",
         # "unable to get local issuer certificate", "Hostname mismatch".
@@ -95,6 +101,38 @@ def tls_issuer(domain: str, port: int = 443) -> tuple[bool, str, str]:
         return False, str(e.reason or e), "tls"
     except OSError as e:
         return False, str(e), "connect"
+
+
+def presented_issuer(domain: str, port: int = 443) -> str:
+    """Best effort: who issued the certificate we were actually handed?
+
+    Only used to EXPLAIN a certificate failure (an ISP filter or router often
+    names itself in the certificate). It connects without trusting anything
+    and sends no data beyond the TLS handshake. It must never be used to
+    decide a site is safe. Returns "" if anything goes wrong.
+    """
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((domain, port), timeout=6) as sock:
+            with ctx.wrap_socket(sock, server_hostname=domain) as tls:
+                der = tls.getpeercert(binary_form=True)
+        # The stdlib only decodes certificates from a file, so go via a temp file.
+        with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as f:
+            f.write(ssl.DER_cert_to_PEM_cert(der))
+            path = f.name
+        try:
+            info = ssl._ssl._test_decode_cert(path)
+        finally:
+            os.unlink(path)
+        issuer = dict(x[0] for x in info.get("issuer", ()))
+        subject = dict(x[0] for x in info.get("subject", ()))
+        who = issuer.get("organizationName") or issuer.get("commonName") or "an unknown issuer"
+        for_whom = subject.get("commonName")
+        return f"issued by {who}" + (f" for {for_whom}" if for_whom else "")
+    except Exception:
+        return ""
 
 
 def _ips(s: set[str]) -> str:
@@ -125,6 +163,9 @@ def check_domain(domain: str) -> DomainResult:
                 f"Certificate not trusted ({detail}). This is what interception or a block page "
                 "looks like. Don't log in on this network."
             )
+        who = presented_issuer(domain)
+        if who:
+            res.notes.append(f"The certificate it presented was {who}.")
     elif res.tls_failure == "connect":
         res.level = "warn"
         res.notes.append(f"Couldn't connect ({detail}). It may be blocked or down on this network.")
@@ -172,6 +213,11 @@ def overall_verdict(results: list[DomainResult]) -> tuple[str, str]:
     if bad:
         return "bad", (
             f"Don't log in here. {len(bad)} site(s) showed a certificate this device doesn't trust."
+        )
+    if results and len(unreachable) == len(results):
+        return "warn", (
+            "No site could be reached. Your connection may be down or very weak, "
+            "so this check couldn't run properly."
         )
     if unreachable:
         return "warn", (
