@@ -45,6 +45,7 @@ class DomainResult:
     tls_ok: bool = False
     tls_failure: str = ""  # "" | "cert" | "tls" | "connect"
     tls_error: str = ""
+    blocked: bool = False  # the certificate looks like a filter's block page
     notes: list[str] = field(default_factory=list)
     level: str = "ok"  # ok | warn | bad
 
@@ -135,6 +136,15 @@ def presented_issuer(domain: str, port: int = 443) -> str:
         return ""
 
 
+BLOCK_HINTS = ("block", "filter", "firewall", "parental", "gateway", "forbidden", "restricted", "safe")
+
+
+def looks_like_block_page(issuer_text: str) -> bool:
+    """True when the certificate's issuer name reads like a filtering product."""
+    t = issuer_text.lower()
+    return any(h in t for h in BLOCK_HINTS)
+
+
 def _ips(s: set[str]) -> str:
     return ", ".join(sorted(s)[:3])
 
@@ -166,6 +176,12 @@ def check_domain(domain: str) -> DomainResult:
         who = presented_issuer(domain)
         if who:
             res.notes.append(f"The certificate it presented was {who}.")
+            if looks_like_block_page(who):
+                res.blocked = True
+                res.notes.append(
+                    "That name looks like a filter's block page, so something on this network "
+                    "(router, ISP or DNS filter) is deliberately blocking this site."
+                )
     elif res.tls_failure == "connect":
         res.level = "warn"
         res.notes.append(f"Couldn't connect ({detail}). It may be blocked or down on this network.")
@@ -210,6 +226,12 @@ def overall_verdict(results: list[DomainResult]) -> tuple[str, str]:
     bad = [r for r in results if r.level == "bad"]
     unreachable = [r for r in results if r.tls_failure == "connect"]
     dns_warn = [r for r in results if r.level == "warn" and not r.tls_failure]
+    if bad and all(r.blocked for r in bad):
+        names = ", ".join(r.domain.removeprefix("www.") for r in bad)
+        return "bad", (
+            f"Blocked by a network filter: {names}. "
+            "That's a block page, not the real site. Don't log in to it on this network."
+        )
     if bad:
         return "bad", (
             f"Don't log in here. {len(bad)} site(s) showed a certificate this device doesn't trust."
