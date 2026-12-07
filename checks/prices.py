@@ -17,6 +17,7 @@ Caveats worth knowing:
 """
 from __future__ import annotations
 
+import ipaddress
 import socket
 import statistics
 import time
@@ -242,6 +243,11 @@ def _diagnose(url: str) -> str:
     except OSError:
         return "DNS lookup failed (blocked, or no DNS)"
     ips = sorted({i[4][0] for i in infos})
+    if any(ipaddress.ip_address(ip).is_private for ip in ips):
+        # A public exchange should never resolve to a private address. Networks
+        # that block a site often answer its DNS lookup with such a dead-end address.
+        return (f"DNS answered with a private address ({ips[0]}), a sign the "
+                "network is blocking this site")
     return f"resolved to {', '.join(ips[:2])} but couldn't connect"
 
 
