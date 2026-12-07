@@ -195,7 +195,9 @@ HELP = {
             ("Book spread", "The gap between the best buy and sell offer. A wide gap means a thin market."),
             ("USDT vs USD", "Some exchanges quote USDT and others USD, so gaps near 0.1% are normal."),
             ("Exchange chips", "Tap a name to include or skip it. Some exchanges are blocked in some countries; "
-                              "skip those so they don't clutter the results. Your choice is remembered."),
+                              "skip those so they don't clutter the results. On the amber card, "
+                              "Stop checking these skips every unreachable exchange at once. "
+                              "Your choice is remembered."),
         ],
     },
     "FX": {
@@ -527,6 +529,28 @@ def prices_tab(page: ft.Page, prefs: ft.SharedPreferences) -> ft.Control:
         )
     picker = ft.Row(list(chips.values()), wrap=True, spacing=6, run_spacing=0)
 
+    async def hide(names: list[str]) -> None:
+        """One tap: untick the exchanges that couldn't be reached on this network."""
+        for n in names:
+            if n in state["chosen"]:
+                state["chosen"].remove(n)
+            chips[n].selected = False
+        try:
+            await prefs.set("exchanges", json.dumps(state["chosen"]))
+        except Exception:
+            pass
+        result.controls[:] = [c for c in result.controls
+                              if not (isinstance(c, ft.Row) and c.controls and isinstance(c.controls[0], ft.TextButton))]
+        # drop the unreachable card too (it is the last card left holding those names)
+        result.controls[:] = [c for c in result.controls if not _is_down_card(c)]
+        page.update()
+
+    def _is_down_card(c: ft.Control) -> bool:
+        try:
+            return "unreachable" in c.content.controls[1].controls[0].value
+        except Exception:
+            return False
+
     async def restore_choice() -> None:
         try:
             saved = json.loads(await prefs.get("exchanges") or "null")
@@ -560,12 +584,18 @@ def prices_tab(page: ft.Page, prefs: ft.SharedPreferences) -> ft.Control:
                 result.controls.append(card(q.level, title, lines))
         down = [q for q in snap.quotes if not q.ok]
         if down:
-            lines = [f"{q.exchange}: {q.error}" for q in down]
+            by_reason: dict[str, list[str]] = {}
+            for q in down:  # same reason for several exchanges is shown once
+                by_reason.setdefault(q.error, []).append(q.exchange)
+            lines = [f"{', '.join(names)}: {reason}" for reason, names in by_reason.items()]
             lines.append(
-                "If this only happens on this network, it may be blocking them. "
-                "Untick them above to hide this."
+                "If this only happens on this network, it may be blocking them."
             )
             result.controls.append(card("warn", f"{len(down)} exchange(s) unreachable", lines))
+            result.controls.append(
+                ft.Row([ft.TextButton("Stop checking these", icon=ft.Icons.VISIBILITY_OFF,
+                                      on_click=lambda e, names=[q.exchange for q in down]: hide(names))])
+            )
 
     async def loop(gen: int) -> None:
         while state["running"] and state["gen"] == gen:

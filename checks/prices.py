@@ -113,6 +113,31 @@ def _cryptocom_parse(j: dict) -> tuple[float, float]:
     return float(d["b"]), float(d["k"])  # best bid, best ask
 
 
+def _hitbtc_url(a: str) -> str:
+    return f"https://api.hitbtc.com/api/3/public/ticker/{a}USDT"
+
+
+def _hitbtc_parse(j: dict) -> tuple[float, float]:
+    return float(j["bid"]), float(j["ask"])
+
+
+def _bitrue_url(a: str) -> str:
+    return f"https://openapi.bitrue.com/api/v1/ticker/bookTicker?symbol={a}USDT"
+
+
+def _bitrue_parse(j: dict) -> tuple[float, float]:
+    return float(j["bidPrice"]), float(j["askPrice"])
+
+
+def _whitebit_url(a: str) -> str:
+    return f"https://whitebit.com/api/v4/public/orderbook/{a}_USDT?limit=1"
+
+
+def _whitebit_parse(j: dict) -> tuple[float, float]:
+    # {"bids": [[price, amount]], "asks": [[price, amount]]}
+    return float(j["bids"][0][0]), float(j["asks"][0][0])
+
+
 # name -> (quote currency, url builder, parser)
 EXCHANGES = {
     "Binance": ("USDT", _binance_url, _binance_parse),
@@ -120,14 +145,19 @@ EXCHANGES = {
     "Gate.io": ("USDT", _gate_url, _gate_parse),
     "HTX": ("USDT", _htx_url, _htx_parse),
     "Crypto.com": ("USDT", _cryptocom_url, _cryptocom_parse),
+    "HitBTC": ("USDT", _hitbtc_url, _hitbtc_parse),
+    "Bitrue": ("USDT", _bitrue_url, _bitrue_parse),
+    "WhiteBIT": ("USDT", _whitebit_url, _whitebit_parse),
     "Bitstamp": ("USD", _bitstamp_url, _bitstamp_parse),
     "Coinbase": ("USD", _coinbase_url, _coinbase_parse),
     "Kraken": ("USD", _kraken_url, _kraken_parse),
 }
 
-# Pre-selected in the app. Coinbase and Kraken are off by default because they
-# are blocked by ISPs in the Philippines, but they stay in the picker.
-DEFAULT_EXCHANGES = ["Binance", "Bitfinex", "Gate.io", "HTX", "Crypto.com", "Bitstamp"]
+# Pre-selected in the app. Coinbase and Kraken are off by default because ISPs in
+# the Philippines block them, but they stay in the picker. Exchanges a network
+# blocks can be dropped with one tap ("Stop checking these").
+DEFAULT_EXCHANGES = ["Binance", "Bitfinex", "Gate.io", "HTX", "Crypto.com",
+                     "HitBTC", "Bitrue", "WhiteBIT", "Bitstamp"]
 
 
 @dataclass
