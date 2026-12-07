@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import flet as ft
 
@@ -183,7 +184,7 @@ HELP = {
         "what": "Compares one coin's price across several exchanges and measures how fast each answers. "
                 "A far-off price can mean a bad data feed or a risky exchange.",
         "how": [
-            "Pick an asset and tap Start. It refreshes every 5 seconds. Tap Stop to end.",
+            "Pick an asset and the exchanges to compare, then tap Start. It refreshes every 5 seconds. Tap Stop to end.",
             "Each row shows how far that exchange is from the group's middle price.",
         ],
         "terms": [
@@ -192,7 +193,9 @@ HELP = {
             ("Latency", "How many milliseconds the exchange takes to answer. The first sample is slower "
                         "because it includes connection setup."),
             ("Book spread", "The gap between the best buy and sell offer. A wide gap means a thin market."),
-            ("USDT vs USD", "Binance quotes in USDT, the others in USD, so gaps near 0.1% are normal."),
+            ("USDT vs USD", "Some exchanges quote USDT and others USD, so gaps near 0.1% are normal."),
+            ("Exchange chips", "Tap a name to include or skip it. Some exchanges are blocked in some countries; "
+                              "skip those so they don't clutter the results. Your choice is remembered."),
         ],
     },
     "FX": {
@@ -485,27 +488,66 @@ def qr_tab(page: ft.Page) -> ft.Control:
     return col
 
 
-def prices_tab(page: ft.Page) -> ft.Control:
+def prices_tab(page: ft.Page, prefs: ft.SharedPreferences) -> ft.Control:
     monitor = prices.Monitor()
-    state = {"gen": 0, "running": False}
+    state = {"gen": 0, "running": False, "chosen": list(prices.DEFAULT_EXCHANGES)}
 
     asset = dropdown("Asset", prices.ASSETS[0], prices.ASSETS, width=120)
     toggle = btn("Start", ft.Icons.PLAY_ARROW, expand=True)
     result = stack()
     result.controls.append(muted("Press Start to poll the exchanges every 5 seconds."))
     footnote = muted(
-        "Binance quotes USDT, the others USD, so ~0.1% gaps can be normal. "
+        "Some exchanges quote USDT and others USD, so ~0.1% gaps can be normal. "
         "The first latency sample includes connection setup.",
         11,
         italic=True,
     )
 
+    # ---- exchange picker: some exchanges are blocked in some countries ----
+    chips: dict[str, ft.Chip] = {}
+
+    async def on_chip(e) -> None:
+        name = e.control.data
+        if e.control.selected and name not in state["chosen"]:
+            state["chosen"].append(name)
+        elif not e.control.selected and name in state["chosen"]:
+            state["chosen"].remove(name)
+        try:
+            await prefs.set("exchanges", json.dumps(state["chosen"]))
+        except Exception:
+            pass
+
+    for name in prices.EXCHANGES:
+        chips[name] = ft.Chip(
+            label=ft.Text(name, size=12),
+            selected=name in state["chosen"],
+            show_checkmark=True,
+            data=name,
+            on_select=on_chip,
+        )
+    picker = ft.Row(list(chips.values()), wrap=True, spacing=6, run_spacing=0)
+
+    async def restore_choice() -> None:
+        try:
+            saved = json.loads(await prefs.get("exchanges") or "null")
+        except Exception:
+            return
+        if isinstance(saved, list):
+            state["chosen"] = [n for n in saved if n in prices.EXCHANGES]
+            for n, c in chips.items():
+                c.selected = n in state["chosen"]
+            page.update()
+
+    page.run_task(restore_choice)
+
     def render(snap: prices.Snapshot) -> None:
         result.controls.clear()
         result.controls.append(banner(snap.level, snap.message))
         extra = f"Median: {snap.median:,.2f}" if snap.median else ""
-        if snap.notes:
-            extra += ("   " if extra else "") + " ".join(snap.notes)
+        # unreachable exchanges get their own card below, so skip that note here
+        notes = [n for n in snap.notes if not n.startswith("Unreachable:")]
+        if notes:
+            extra += ("   " if extra else "") + " ".join(notes)
         if extra:
             result.controls.append(muted(extra, 12))
         for q in snap.quotes:
@@ -515,14 +557,19 @@ def prices_tab(page: ft.Page) -> ft.Control:
                     f"{q.latency_ms:.0f} ms (avg {q.avg_latency_ms:.0f})",
                     f"{q.divergence_pct:+.3f}% vs median, book spread {q.book_spread_pct:.3f}%",
                 ]
-            else:
-                title = q.exchange
-                lines = [f"Unreachable: {q.error}"]
-            result.controls.append(card(q.level, title, lines))
+                result.controls.append(card(q.level, title, lines))
+        down = [q for q in snap.quotes if not q.ok]
+        if down:
+            lines = [f"{q.exchange}: {q.error}" for q in down]
+            lines.append(
+                "If this only happens on this network, it may be blocking them. "
+                "Untick them above to hide this."
+            )
+            result.controls.append(card("warn", f"{len(down)} exchange(s) unreachable", lines))
 
     async def loop(gen: int) -> None:
         while state["running"] and state["gen"] == gen:
-            snap = await asyncio.to_thread(monitor.poll, asset.value)
+            snap = await asyncio.to_thread(monitor.poll, asset.value, list(state["chosen"]))
             if not (state["running"] and state["gen"] == gen):
                 break
             render(snap)
@@ -530,6 +577,11 @@ def prices_tab(page: ft.Page) -> ft.Control:
             await asyncio.sleep(5)
 
     async def on_toggle(e):
+        if not state["running"] and len(state["chosen"]) < 2:
+            result.controls.clear()
+            result.controls.append(card("warn", "Pick at least 2 exchanges", ["Tap the names above to choose."]))
+            page.update()
+            return
         if state["running"]:
             state["running"] = False
             toggle.content, toggle.icon = "Start", ft.Icons.PLAY_ARROW
@@ -547,6 +599,8 @@ def prices_tab(page: ft.Page) -> ft.Control:
     return tab_column(
         head("Price & latency monitor", "Spot a bad price feed or a slow exchange."),
         ft.Row([asset, toggle], spacing=10),
+        muted("Exchanges to compare", 11),
+        picker,
         result,
         footnote,
     )
@@ -747,19 +801,19 @@ def main(page: ft.Page):
     page.dark_theme = ft.Theme(color_scheme_seed=BRAND, visual_density=ft.VisualDensity.COMPACT)
     page.theme_mode = ft.ThemeMode.SYSTEM
 
+    prefs = ft.SharedPreferences()
+    page.services.append(prefs)
+
     tabs = [
         ("Network", ft.Icons.WIFI, network_tab(page)),
         ("QR", ft.Icons.QR_CODE_SCANNER, qr_tab(page)),
-        ("Prices", ft.Icons.SHOW_CHART, prices_tab(page)),
+        ("Prices", ft.Icons.SHOW_CHART, prices_tab(page, prefs)),
         ("FX", ft.Icons.CURRENCY_EXCHANGE, fx_tab(page)),
     ]
     current = {"i": 0}
     body = ft.Container(tabs[0][2], expand=True, padding=ft.Padding.symmetric(horizontal=14, vertical=8))
 
     # ---- night mode (remembered between launches when storage is available) ----
-    prefs = ft.SharedPreferences()
-    page.services.append(prefs)
-
     def is_dark() -> bool:
         if page.theme_mode == ft.ThemeMode.DARK:
             return True

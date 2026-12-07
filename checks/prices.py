@@ -10,7 +10,7 @@ What it tells you:
   - Spread: gap between the highest and lowest exchange.
 
 Caveats worth knowing:
-  - Binance quotes USDT, the others quote USD. A gap of ~0.05-0.2% can just
+  - Some exchanges quote USDT, others USD. A gap of ~0.05-0.2% can just
     be the USDT/USD basis, so thresholds are deliberately not tiny.
   - This is polling over HTTPS, so numbers are a few seconds old. It is a
     sanity monitor, not a trading feed. WebSockets would be the upgrade.
@@ -67,13 +67,66 @@ def _bitstamp_parse(j: dict) -> tuple[float, float]:
     return float(j["bid"]), float(j["ask"])
 
 
+def _bitfinex_url(a: str) -> str:
+    return f"https://api-pub.bitfinex.com/v2/ticker/t{a}USD"
+
+
+def _bitfinex_parse(j: list) -> tuple[float, float]:
+    # [BID, BID_SIZE, ASK, ASK_SIZE, ...]; an error comes back as ["error", code, msg]
+    if j and j[0] == "error":
+        raise ValueError(j[2] if len(j) > 2 else "error")
+    return float(j[0]), float(j[2])
+
+
+def _gate_url(a: str) -> str:
+    return f"https://api.gateio.ws/api/v4/spot/tickers?currency_pair={a}_USDT"
+
+
+def _gate_parse(j: list | dict) -> tuple[float, float]:
+    d = j[0] if isinstance(j, list) else j
+    return float(d["highest_bid"]), float(d["lowest_ask"])
+
+
+def _htx_url(a: str) -> str:
+    return f"https://api.huobi.pro/market/detail/merged?symbol={a.lower()}usdt"
+
+
+def _htx_parse(j: dict) -> tuple[float, float]:
+    if j.get("status") != "ok":
+        raise ValueError(j.get("err-msg") or "status not ok")
+    t = j["tick"]
+    # bid/ask arrive as [price, size]
+    pick = lambda v: v[0] if isinstance(v, (list, tuple)) else v  # noqa: E731
+    return float(pick(t["bid"])), float(pick(t["ask"]))
+
+
+def _cryptocom_url(a: str) -> str:
+    return f"https://api.crypto.com/exchange/v1/public/get-tickers?instrument_name={a}_USDT"
+
+
+def _cryptocom_parse(j: dict) -> tuple[float, float]:
+    if j.get("code", 0) != 0:
+        raise ValueError(j.get("message") or f"code {j['code']}")
+    data = j["result"]["data"]
+    d = data[0] if isinstance(data, list) else data
+    return float(d["b"]), float(d["k"])  # best bid, best ask
+
+
 # name -> (quote currency, url builder, parser)
 EXCHANGES = {
     "Binance": ("USDT", _binance_url, _binance_parse),
+    "Bitfinex": ("USD", _bitfinex_url, _bitfinex_parse),
+    "Gate.io": ("USDT", _gate_url, _gate_parse),
+    "HTX": ("USDT", _htx_url, _htx_parse),
+    "Crypto.com": ("USDT", _cryptocom_url, _cryptocom_parse),
+    "Bitstamp": ("USD", _bitstamp_url, _bitstamp_parse),
     "Coinbase": ("USD", _coinbase_url, _coinbase_parse),
     "Kraken": ("USD", _kraken_url, _kraken_parse),
-    "Bitstamp": ("USD", _bitstamp_url, _bitstamp_parse),
 }
+
+# Pre-selected in the app. Coinbase and Kraken are off by default because they
+# are blocked by ISPs in the Philippines, but they stay in the picker.
+DEFAULT_EXCHANGES = ["Binance", "Bitfinex", "Gate.io", "HTX", "Crypto.com", "Bitstamp"]
 
 
 @dataclass
@@ -231,9 +284,13 @@ class Monitor:
             q.error = f"bad response ({e})"
         return q
 
-    def poll(self, asset: str) -> Snapshot:
-        with ThreadPoolExecutor(max_workers=len(EXCHANGES)) as pool:
-            quotes = list(pool.map(lambda n: self._fetch(n, asset), EXCHANGES))
+    def poll(self, asset: str, names: list[str] | None = None) -> Snapshot:
+        """Poll the chosen exchanges (default: all in EXCHANGES), in parallel."""
+        chosen = [n for n in (list(EXCHANGES) if names is None else names) if n in EXCHANGES]
+        if not chosen:
+            return Snapshot(asset=asset, quotes=[], level="warn", message="No exchange selected.")
+        with ThreadPoolExecutor(max_workers=len(chosen)) as pool:
+            quotes = list(pool.map(lambda n: self._fetch(n, asset), chosen))
         return analyze(asset, quotes, **self.thresholds)
 
     def close(self) -> None:
