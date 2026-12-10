@@ -817,11 +817,48 @@ def brand_mark() -> ft.Control:
                ft.TextSpan("cla", ft.TextStyle(weight=ft.FontWeight.W_800, color=BRAND))],
         size=20,
     )
-    return ft.Row(
-        [logo, ft.Column([word, muted("Check before you trust", 10)], spacing=-2)],
-        spacing=10,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    return ft.Row([logo, word], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
+TAGLINE = "Check before you trust"
+SPLASH_BG = "#0B5F73"  # same as [tool.flet.splash] color in pyproject.toml
+
+
+def splash_layer(on_skip) -> tuple[ft.Container, dict]:
+    """Opening animation: shield, wordmark, then the tagline. Returns the layer and its parts."""
+    shield = ft.Container(
+        ft.Icon(ft.Icons.VERIFIED_USER, color=ft.Colors.WHITE, size=120),
+        scale=0.88,
+        animate_scale=ft.Animation(550, ft.AnimationCurve.EASE_OUT_BACK),
     )
+    word = ft.Container(
+        ft.Text(
+            spans=[ft.TextSpan("Che", ft.TextStyle(weight=ft.FontWeight.W_800, color=ft.Colors.WHITE)),
+                   ft.TextSpan("cla", ft.TextStyle(weight=ft.FontWeight.W_800, color="#7FE0DD"))],
+            size=36,
+        ),
+        opacity=0,
+        offset=ft.Offset(0, 0.25),
+        animate_opacity=ft.Animation(450, ft.AnimationCurve.EASE_OUT),
+        animate_offset=ft.Animation(450, ft.AnimationCurve.EASE_OUT),
+    )
+    tag = ft.Container(
+        ft.Text(TAGLINE, size=15, color=ft.Colors.with_opacity(0.85, ft.Colors.WHITE),
+                text_align=ft.TextAlign.CENTER),
+        opacity=0,
+        animate_opacity=ft.Animation(500, ft.AnimationCurve.EASE_OUT),
+    )
+    layer = ft.Container(
+        ft.Column([shield, word, tag], alignment=ft.MainAxisAlignment.CENTER,
+                  horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=10),
+        expand=True,
+        bgcolor=SPLASH_BG,
+        alignment=ft.Alignment(0, 0),
+        opacity=1,
+        animate_opacity=ft.Animation(350, ft.AnimationCurve.EASE_IN),
+        on_click=on_skip,  # tap to skip
+    )
+    return layer, {"shield": shield, "word": word, "tag": tag}
 
 
 def main(page: ft.Page):
@@ -900,7 +937,48 @@ def main(page: ft.Page):
     )
     # SafeArea keeps content clear of system bars. Don't pass bottom=False: in
     # Flet 1.1.4 it turns the whole body into a gray error box.
+    # Opening animation. The header and tab bar stay hidden until it finishes.
+    skipped = {"v": False}
+
+    def finish_splash() -> None:
+        if layer in page.overlay:
+            page.overlay.remove(layer)
+        page.appbar.visible = True
+        page.navigation_bar.visible = True
+        page.update()
+
+    async def skip(e=None) -> None:
+        skipped["v"] = True
+
+    layer, parts = splash_layer(skip)
+    page.appbar.visible = False
+    page.navigation_bar.visible = False
+    page.overlay.append(layer)
     page.add(ft.SafeArea(body, expand=True))
+
+    async def play_splash() -> None:
+        async def wait(seconds: float) -> None:
+            for _ in range(int(seconds * 20)):  # check for a tap every 50 ms
+                if skipped["v"]:
+                    return
+                await asyncio.sleep(0.05)
+
+        await wait(0.15)
+        parts["shield"].scale = 1.0
+        page.update()
+        await wait(0.45)
+        parts["word"].opacity, parts["word"].offset = 1, ft.Offset(0, 0)
+        page.update()
+        await wait(0.5)
+        parts["tag"].opacity = 1
+        page.update()
+        await wait(1.3)
+        layer.opacity = 0  # fade out
+        page.update()
+        await asyncio.sleep(0.4)
+        finish_splash()
+
+    page.run_task(play_splash)
 
     async def restore_theme():
         try:

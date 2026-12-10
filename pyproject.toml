@@ -2,7 +2,7 @@
 name = "checla"
 version = "0.1.0"
 description = "Check before you trust: network and payment safety toolkit"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "flet>=1.0",
     "flet-camera>=1.0",
@@ -17,6 +17,25 @@ dependencies = [
 [tool.flet]
 product = "Checla"
 org = "com.callmecla"
+# Background behind the Android adaptive icon (assets/icon_android.png is the shield only)
+icon_background = "#0F8B8D"
+
+# Native splash: solid Checla teal with the white shield (assets/splash.png). The
+# in-app opening animation starts on this same color so there is no flash between them.
+[tool.flet.splash]
+color = "#0B5F73"
+dark_color = "#0B5F73"
+
+# Screen shown while Python starts, after the native splash. Same color, no spinner.
+[tool.flet.boot_screen]
+name = "flet"
+
+[tool.flet.boot_screen.flet]
+theme_mode = "dark"
+bgcolor_light = "#0B5F73"
+bgcolor_dark = "#0B5F73"
+spinner_size = 0
+fade_out_duration = 250
 
 [tool.flet.android.permission]
 "android.permission.CAMERA" = true
