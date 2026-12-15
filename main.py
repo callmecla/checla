@@ -1,3 +1,9 @@
+"""Checla application entry point.
+
+Contains the app configuration, reusable UI helpers, help content, tab views,
+and the Flet application shell. Feature logic remains in the checks package.
+"""
+
 import asyncio
 import json
 
@@ -11,7 +17,9 @@ try:
 except ImportError:  # camera extras not installed: the scan button explains
     fc = fph = None
 
-# ---- brand ---------------------------------------------------------------
+# ============================================================================
+# 1. APP CONFIGURATION AND BRANDING
+# ============================================================================
 BRAND = "#0F8B8D"        # Checla teal
 BRAND_DEEP = "#0B5F73"
 # Mid-tone status colors that stay readable on both the light and dark theme.
@@ -20,7 +28,9 @@ ICONS = {"ok": ft.Icons.CHECK_CIRCLE, "warn": ft.Icons.WARNING_AMBER_ROUNDED, "b
 MUTED = ft.Colors.ON_SURFACE_VARIANT
 
 
-# ---- small UI helpers ----------------------------------------------------
+# ============================================================================
+# 2. REUSABLE UI COMPONENTS AND HELPERS
+# ============================================================================
 def muted(text: str, size: int = 12, **kw) -> ft.Text:
     return ft.Text(text, size=size, color=MUTED, **kw)
 
@@ -140,7 +150,9 @@ def tab_column(*controls: ft.Control) -> ft.Column:
     )
 
 
-# ---- help text -----------------------------------------------------------
+# ============================================================================
+# 3. HELP CONTENT AND HELP DIALOG
+# ============================================================================
 LEGEND = [
     ("ok", "Green: nothing suspicious found."),
     ("warn", "Amber: take a second look before you trust it."),
@@ -259,7 +271,10 @@ def help_dialog(page: ft.Page, tab: str) -> ft.AlertDialog:
     )
 
 
-# ---- tabs ----------------------------------------------------------------
+# ============================================================================
+# 4. TAB VIEWS
+# ============================================================================
+# ---- Network tab ----------------------------------------------------------
 def network_tab(page: ft.Page) -> ft.Control:
     result = stack()
     progress = ft.ProgressRing(visible=False, width=18, height=18, stroke_width=2.5)
@@ -295,6 +310,7 @@ def network_tab(page: ft.Page) -> ft.Control:
     )
 
 
+# ---- QR inspection and camera scanning ----------------------------------
 def qr_tab(page: ft.Page) -> ft.Control:
     text_in = field("Paste QR text or link", multiline=True, min_lines=2, max_lines=4)
     out = stack()
@@ -490,6 +506,7 @@ def qr_tab(page: ft.Page) -> ft.Control:
     return col
 
 
+# ---- Exchange price and latency monitor ----------------------------------
 def prices_tab(page: ft.Page, prefs: ft.SharedPreferences) -> ft.Control:
     monitor = prices.Monitor()
     state = {"gen": 0, "running": False, "chosen": list(prices.DEFAULT_EXCHANGES)}
@@ -636,6 +653,7 @@ def prices_tab(page: ft.Page, prefs: ft.SharedPreferences) -> ft.Control:
     )
 
 
+# ---- Remittance / foreign-exchange comparison ----------------------------
 def fx_tab(page: ft.Page) -> ft.Control:
     state = {"mid": None, "quotes": []}
 
@@ -799,7 +817,9 @@ def fx_tab(page: ft.Page) -> ft.Control:
     )
 
 
-# ---- app shell -----------------------------------------------------------
+# ============================================================================
+# 5. BRANDING, SPLASH SCREEN, AND APP SHELL
+# ============================================================================
 def brand_mark() -> ft.Control:
     """Shield logo + 'Che|cla' wordmark. 'cla' is the family mark shared with docla."""
     logo = ft.Container(
@@ -861,6 +881,7 @@ def splash_layer(on_skip) -> tuple[ft.Container, dict]:
     return layer, {"shield": shield, "word": word, "tag": tag}
 
 
+# ---- Main application setup ----------------------------------------------
 def main(page: ft.Page):
     page.title = "Checla"
     page.padding = 0
